@@ -3,6 +3,7 @@ import struct
 import math
 from typing import Tuple, List, Union
 from tables import *
+from des import DES
 
 
 
