@@ -3,141 +3,9 @@ import struct
 import math
 from typing import Tuple, List, Union
 from tables import *
-from des import DES
+from des import *
+from utils import *
 
-
-
-# --- Вспомогательные функции для работы с битами ---
-
-def str_to_bitlist(s: str) -> List[int]:
-    """Преобразует строку (8 байт) в список битов (64 бита)."""
-    if len(s) != 8:
-        # Дополняем пробелами до 8 символов, если строка короче
-        s = s.ljust(8, ' ')
-    bits = []
-    for char in s:
-        char_bits = [(char >> i) & 1 for i in range(7, -1, -1)]
-        bits.extend(char_bits)
-    return bits
-
-def bitlist_to_str(bits: List[int]) -> str:
-    """Преобразует список битов (64 бита) обратно в строку (8 байт)."""
-    if len(bits) != 64:
-        raise ValueError("Список битов должен содержать 64 элемента")
-    chars = []
-    for i in range(0, 64, 8):
-        byte = 0
-        for j in range(8):
-            byte |= (bits[i + j] << (7 - j))
-        chars.append(chr(byte))
-    return ''.join(chars)
-
-def int_to_bitlist(n: int, length: int) -> List[int]:
-    """Преобразует целое число в список битов заданной длины."""
-    return [(n >> i) & 1 for i in range(length-1, -1, -1)]
-
-def bitlist_to_int(bits: List[int]) -> int:
-    """Преобразует список битов в целое число."""
-    result = 0
-    for bit in bits:
-        result = (result << 1) | bit
-    return result
-
-def permute(bits: List[int], table: List[int]) -> List[int]:
-    """Выполняет перестановку битов согласно таблице."""
-    return [bits[i-1] for i in table]
-
-def xor_lists(a: List[int], b: List[int]) -> List[int]:
-    """Побитовый XOR двух списков."""
-    return [x ^ y for x, y in zip(a, b)]
-
-def left_shift(bits: List[int], shifts: int) -> List[int]:
-    """Циклический сдвиг влево."""
-    shifts %= len(bits)
-    return bits[shifts:] + bits[:shifts]
-
-def split_list(bits: List[int], pos: int) -> Tuple[List[int], List[int]]:
-    """Разделяет список на две части по указанной позиции."""
-    return bits[:pos], bits[pos:]
-
-def s_box_substitution(bits_48: List[int]) -> List[int]:
-    """Замена 48 бит на 32 бита с помощью S-Boxes."""
-    result_32 = []
-    for i in range(8):
-        # Берем 6 бит для текущего S-Box
-        chunk = bits_48[i*6:(i+1)*6]
-        # Номер строки: первый и последний бит
-        row = (chunk[0] << 1) | chunk[5]
-        # Номер столбца: 4 средних бита
-        col = (chunk[1] << 3) | (chunk[2] << 2) | (chunk[3] << 1) | chunk[4]
-        # Получаем значение из S-Box (4 бита)
-        val = S_BOX[i][row][col]
-        # Добавляем 4 бита результата
-        result_32.extend(int_to_bitlist(val, 4))
-    return result_32
-
-
-# --- Генерация раундовых ключей ---
-
-def generate_round_keys(key_bits: List[int]) -> List[List[int]]:
-    """
-    Генерирует 16 раундовых ключей из исходного 64-битного ключа.
-    (С отбрасыванием битов четности)
-    """
-    # Применяем PC-1 для получения 56 бит (C0 и D0 по 28 бит)
-    key_56 = permute(key_bits, PC1)
-    C, D = split_list(key_56, 28)
-
-    round_keys = []
-    for shift in SHIFT_SCHEDULE:
-        C = left_shift(C, shift)
-        D = left_shift(D, shift)
-        # Объединяем C и D и применяем PC-2 для получения 48-битного раундового ключа
-        combined = C + D
-        round_key = permute(combined, PC2)
-        round_keys.append(round_key)
-
-    return round_keys
-
-
-# --- Раундовая функция DES (Фейстеля) ---
-
-def feistel_function(right_half: List[int], round_key: List[int]) -> List[int]:
-    """Функция Фейстеля: расширение, XOR с ключом, S-Box, перестановка P."""
-    # Расширение с 32 до 48 бит
-    expanded = permute(right_half, E)
-    # XOR с раундовым ключом
-    xored = xor_lists(expanded, round_key)
-    # S-Box подстановка (48 -> 32 бит)
-    substituted = s_box_substitution(xored)
-    # Перестановка P
-    permuted = permute(substituted, P)
-    return permuted
-
-
-# --- Основные функции шифрования/дешифрования блока ---
-
-def des_block(block_bits: List[int], round_keys: List[List[int]], decrypt: bool = False) -> List[int]:
-    """
-    Обрабатывает один 64-битный блок с использованием 16 раундов DES.
-    Если decrypt=True, ключи используются в обратном порядке.
-    """
-    # Начальная перестановка
-    block_ip = permute(block_bits, IP)
-    L, R = split_list(block_ip, 32)
-
-    # Выбор порядка ключей
-    keys = round_keys[::-1] if decrypt else round_keys
-
-    # 16 раундов
-    for i in range(16):
-        new_R = xor_lists(L, feistel_function(R, keys[i]))
-        L = R
-        R = new_R
-
-    # Финальная перестановка (меняем L и R местами)
-    final_block = permute(R + L, IP_INV)
-    return final_block
 
 
 
@@ -176,7 +44,7 @@ def bit_distribution_test(data: Union[str, List[int]], description: str = "Вы�
         # Преобразуем строку в биты
         bits = []
         for char in data:
-            char_bits = [(char >> i) & 1 for i in range(7, -1, -1)]
+            char_bits = [(ord(char) >> i) & 1 for i in range(7, -1, -1)]
             bits.extend(char_bits)
     else:
         bits = data
@@ -225,10 +93,10 @@ def main():
             continue
 
         # Работа с ключом
-        key_choice = input("\nВвести ключ вручную (8 символов) или сгенерировать? (в/г): ").strip().lower()
+        key_choice = input("\nСгенерировать случайный ключ? (y/n): ").strip().lower()
         des = None
 
-        if key_choice == 'в':
+        if key_choice == 'n':
             key_str = input("Введите ключ (ровно 8 символов): ")
             if len(key_str) != 8:
                 print("Ошибка: ключ должен быть ровно 8 символов. Будет сгенерирован случайный ключ.")
@@ -259,7 +127,7 @@ def main():
 
         elif choice == '2':
             # Дешифрование
-            ciphertext = input("\nВведите текст для дешифрования (строка, возможно с непечатными символами): ")
+            ciphertext = input("\nВведите текст для дешифрования (строка, в hex формате): ")
             try:
                 plaintext = des.decrypt(ciphertext)
                 print(f"\nРасшифрованный текст: '{plaintext}'")
@@ -334,16 +202,21 @@ def main():
             print("\n" + "=" * 40)
             print("ТЕСТ 3: Лавинный эффект")
             print("=" * 40)
-
+            test_len = 56
+            test_text = test_plaintext[:test_len]
             # Изменяем один символ во входном тексте
-            if len(test_plaintext) > 10:
-                pos = len(test_plaintext) // 2
-                modified_plain = test_plaintext[:pos] + 'X' + test_plaintext[pos+1:]
+            if len(test_text) > 10:
+                pos = len(test_text) // 2
+                modified_plain = test_text[:pos] + 'X' + test_text[pos+1:]
             else:
-                modified_plain = test_plaintext + " "
+                modified_plain = test_text + " "
 
-            cipher_original = des.encrypt(test_plaintext[:56])  # Берем первые 56 символов (кратно 8)
+            cipher_original = des.encrypt(test_text[:56])  # Берем первые 56 символов (кратно 8)
             cipher_modified = des.encrypt(modified_plain[:56])
+            print("\n\n\noriginal", cipher_original[:56])
+            print("original", test_text[:56])
+            print("modified", cipher_modified[:56])
+            print("modified", modified_plain[:56])
 
             # Сравниваем биты
             bits_orig = []
@@ -369,6 +242,32 @@ def main():
             else:
                 print("⚠ Лавинный эффект слабый. Шифр может быть уязвим к дифференциальному криптоанализу.")
 
+            print("\n" + "=" * 40)
+            print("ТЕСТ 3: Лавинный эффект (на одном блоке)")
+            print("=" * 40)
+
+            # Берем один 8-байтовый блок
+            block1 = "AAAAAAAA"  # 8 символов 'A'
+            block2 = "AAAAAAAB"  # Изменяем последний символ
+
+            # Шифруем
+            enc1 = des.encrypt(block1)
+            enc2 = des.encrypt(block2)
+
+            # Преобразуем в биты
+            bits1 = []
+            for char in enc1:
+                bits1.extend([(ord(char) >> i) & 1 for i in range(7, -1, -1)])
+
+            bits2 = []
+            for char in enc2:
+                bits2.extend([(ord(char) >> i) & 1 for i in range(7, -1, -1)])
+
+            # Сравниваем
+            diff = sum(1 for i in range(64) if bits1[i] != bits2[i])
+            print(f"Блок 1: {block1} -> {enc1.encode('latin-1').hex()}")
+            print(f"Блок 2: {block2} -> {enc2.encode('latin-1').hex()}")
+            print(f"Различающихся битов: {diff} из 64 ({diff / 64 * 100:.1f}%)")
 
 if __name__ == "__main__":
     main()
